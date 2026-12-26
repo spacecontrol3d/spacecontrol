@@ -72,6 +72,12 @@ To start the web-based interactive demo:
 ```sh
 python gui/gui_text_image.py
 ```
+https://github.com/bennmann/spacecontrol.cpp/tree/main/cpp#c-ports
+The "cpp" folder contains experimental C++17 ports of parts of the SpaceControl and TRELLIS authoring stack. The upstream Python/CUDA implementation remains the reference implementation; these ports are offline authoring tools, not a claim of complete numerical or feature parity. It was vibe coded and ported by oppi Huggingface harness and a combination of Mistral NemoChonk Nano and Muse Glimmer 1.5 under partial prompt direction of a human. Please support the official python release.
+
+cpp/spacecontrol_primitives/: superquadric mesh generation, normalization, PLY/OBJ export, CPU voxelization, and CPU/Vulkan preview/voxelization tools.
+cpp/trellis_cpp/: C++ CLIP/tokenizer, flow sampling, sparse mesh decoding, FlexiCubes extraction, and GLB output. The real path is text-only and uses external checkpoints; CPU/OpenBLAS is the reference backend. Vulkan matmul support does not imply full-pipeline Vulkan generation.
+See the README and docs/ under each directory for build instructions, supported operations, tests, and limitations.
 
 ## 🙏 Acknowledgments
 We thank the authors of [TRELLIS](https://github.com/microsoft/TRELLIS) for their excellent work and for making their code publicly available. We also gratefully acknowledge NVIDIA for their academic compute grant, which enabled the development of this method; these contributions were instrumental to the project.

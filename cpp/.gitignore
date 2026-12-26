@@ -1,0 +1,15 @@
+# Local C++ builds, external weights, and generated authoring outputs.
+spacecontrol_primitives/out_*/
+spacecontrol_primitives/*.exe
+spacecontrol_primitives/*.png
+spacecontrol_primitives/*.ppm
+spacecontrol_primitives/*.ply
+spacecontrol_primitives/*.obj
+spacecontrol_primitives/shaders/*.spv
+trellis_cpp/weights/
+trellis_cpp/build/
+trellis_cpp/*.exe
+trellis_cpp/*.glb
+trellis_cpp/*.ppm
+trellis_cpp/gui_output.*
+trellis_cpp/shaders/*.spv

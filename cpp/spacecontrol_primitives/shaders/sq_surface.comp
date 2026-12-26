@@ -1,0 +1,36 @@
+#version 450
+// Pass 2 (Vulkan compute): solid -> copy inside mask; surface -> keep inside
+// voxels that touch an outside neighbour (approximates Open3D surface voxels).
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0) readonly buffer Inside { uint data[]; } inside;
+layout(set = 0, binding = 1) writeonly buffer Out { uint data[]; } outData;
+layout(push_constant) uniform PC {
+  vec4 centerScale;
+  ivec4 config; // (res, unused, solid, unused)
+} pc;
+
+void main() {
+  uint idx = gl_GlobalInvocationID.x;
+  int res = pc.config.x;
+  if (idx >= uint(res * res * res)) return;
+  bool isInside = inside.data[idx] == 1u;
+  if (pc.config.z != 0) {           // solid mode
+    outData.data[idx] = isInside ? 1u : 0u;
+    return;
+  }
+  if (!isInside) { outData.data[idx] = 0u; return; }
+  int x = int(idx % uint(res));
+  int y = int((idx / uint(res)) % uint(res));
+  int z = int(idx / uint(res * res));
+  const int dx[6] = {1, -1, 0, 0, 0, 0};
+  const int dy[6] = {0, 0, 1, -1, 0, 0};
+  const int dz[6] = {0, 0, 0, 0, 1, -1};
+  bool boundary = false;
+  for (int k = 0; k < 6; ++k) {
+    int nx = x + dx[k], ny = y + dy[k], nz = z + dz[k];
+    if (nx < 0 || ny < 0 || nz < 0 || nx >= res || ny >= res || nz >= res) continue;
+    uint nidx = uint(nx + res * (ny + res * nz));
+    if (inside.data[nidx] == 0u) boundary = true;
+  }
+  outData.data[idx] = boundary ? 1u : 0u;
+}

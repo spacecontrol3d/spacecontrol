@@ -1,0 +1,16 @@
+#version 450
+// Dense matmul C[M,N] = A[M,K] * B[K,N], fp32. One workgroup per 16x16 tile.
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(set = 0, binding = 0) buffer ABuf { float A[]; };
+layout(set = 0, binding = 1) buffer BBuf { float B[]; };
+layout(set = 0, binding = 2) buffer CBuf { float C[]; };
+layout(push_constant) uniform Push { uint M; uint N; uint K; } pc;
+
+void main() {
+  uint col = gl_GlobalInvocationID.x;
+  uint row = gl_GlobalInvocationID.y;
+  if (row >= pc.M || col >= pc.N) return;
+  float acc = 0.0;
+  for (uint k = 0; k < pc.K; ++k) acc += A[row * pc.K + k] * B[k * pc.N + col];
+  C[row * pc.N + col] = acc;
+}

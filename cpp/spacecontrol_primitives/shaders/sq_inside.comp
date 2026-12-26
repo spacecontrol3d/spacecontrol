@@ -1,0 +1,55 @@
+#version 450
+// Pass 1 (Vulkan compute): evaluate the implicit superquadric field at every
+// voxel center. CPU has already done param prep + AABB normalization; the GPU
+// does the per-voxel work (partial offload, llama.cpp ggml_backend_offload_op
+// style). Push constants: centerScale = (center.xyz, normalization scale),
+// config = (res, numPrimitives, solid, unused).
+layout(local_size_x = 64) in;
+
+struct Primitive {
+  vec4 scale;   // A,B,C (+pad)
+  vec4 exps;    // e1,e2 (+pad)
+  vec4 trans;   // translation (+pad)
+  vec4 rot[3];  // row-major rotation rows (+pad)
+};
+layout(set = 0, binding = 0) readonly buffer Params { Primitive prims[]; } params;
+layout(set = 0, binding = 1) writeonly buffer Inside { uint data[]; } inside;
+layout(push_constant) uniform PC {
+  vec4 centerScale;
+  ivec4 config;
+} pc;
+
+void main() {
+  uint idx = gl_GlobalInvocationID.x;
+  int res = pc.config.x;
+  int nprims = pc.config.y;
+  if (idx >= uint(res * res * res)) return;
+  int x = int(idx % uint(res));
+  int y = int((idx / uint(res)) % uint(res));
+  int z = int(idx / uint(res * res));
+  float voxel = 1.0 / float(res);
+  vec3 p = vec3((float(x) + 0.5) * voxel - 0.5,
+                (float(y) + 0.5) * voxel - 0.5,
+                (float(z) + 0.5) * voxel - 0.5);
+  // normalized -> original world: world = p / scale + center
+  vec3 world = p / pc.centerScale.w + pc.centerScale.xyz;
+  bool insideAny = false;
+  for (int k = 0; k < nprims; ++k) {
+    Primitive pr = params.prims[k];
+    vec3 d = world - pr.trans.xyz;
+    // local = R^T * d. rot[] stores ROWS of R, so R^T*d uses the COLUMNS:
+    // local.x = r0*d.x + r3*d.y + r6*d.z, etc. (Using rows here would apply
+    // R instead of R^T and only shows up for non-identity rotations.)
+    vec3 local = vec3(dot(vec3(pr.rot[0].x, pr.rot[1].x, pr.rot[2].x), d),
+                      dot(vec3(pr.rot[0].y, pr.rot[1].y, pr.rot[2].y), d),
+                      dot(vec3(pr.rot[0].z, pr.rot[1].z, pr.rot[2].z), d));
+    vec3 a = max(abs(pr.scale.xyz), vec3(1e-6));
+    float e1 = max(pr.exps.x, 0.05);
+    float e2 = max(pr.exps.y, 0.05);
+    vec3 q = abs(local) / a;
+    float horiz = pow(pow(q.x, 2.0 / e2) + pow(q.y, 2.0 / e2), e2 / e1);
+    float vert = pow(q.z, 2.0 / e1);
+    if (horiz + vert <= 1.0) insideAny = true;
+  }
+  inside.data[idx] = insideAny ? 1u : 0u;
+}

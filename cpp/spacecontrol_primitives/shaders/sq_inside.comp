@@ -23,10 +23,13 @@ void main() {
   uint idx = gl_GlobalInvocationID.x;
   int res = pc.config.x;
   int nprims = pc.config.y;
-  if (idx >= uint(res * res * res)) return;
-  int x = int(idx % uint(res));
-  int y = int((idx / uint(res)) % uint(res));
-  int z = int(idx / uint(res * res));
+  uint ures = uint(res);
+  uint total = ures * ures * ures;
+  if (idx >= total) return;
+  // Dense C-order [x,y,z]: z is the fastest-varying index.
+  int z = int(idx % ures);
+  int y = int((idx / ures) % ures);
+  int x = int(idx / (ures * ures));
   float voxel = 1.0 / float(res);
   vec3 p = vec3((float(x) + 0.5) * voxel - 0.5,
                 (float(y) + 0.5) * voxel - 0.5,
@@ -43,9 +46,12 @@ void main() {
     vec3 local = vec3(dot(vec3(pr.rot[0].x, pr.rot[1].x, pr.rot[2].x), d),
                       dot(vec3(pr.rot[0].y, pr.rot[1].y, pr.rot[2].y), d),
                       dot(vec3(pr.rot[0].z, pr.rot[1].z, pr.rot[2].z), d));
-    vec3 a = max(abs(pr.scale.xyz), vec3(1e-6));
-    float e1 = max(pr.exps.x, 0.05);
-    float e2 = max(pr.exps.y, 0.05);
+    // CPU validation guarantees positive, finite scales/exponents. Do not
+    // clamp them here: clamping would make small valid shapes disagree with
+    // the CPU mesh and with the implicit-field reference.
+    vec3 a = abs(pr.scale.xyz);
+    float e1 = pr.exps.x;
+    float e2 = pr.exps.y;
     vec3 q = abs(local) / a;
     float horiz = pow(pow(q.x, 2.0 / e2) + pow(q.y, 2.0 / e2), e2 / e1);
     float vert = pow(q.z, 2.0 / e1);

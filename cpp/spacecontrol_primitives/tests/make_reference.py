@@ -63,7 +63,7 @@ CASES = {
 
 def main():
     out = sys.argv[1] if len(sys.argv) > 1 else "cpp/spacecontrol_primitives/tests/reference_sq.csv"
-    os.makedirs(os.path.dirname(out), exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     with open(out, "w", encoding="utf-8", newline="\n") as f:
         for name, c in CASES.items():
             verts, ntri = superquadric(c["scale"], c["exps"], c["trans"], c["rot"], c["N"])

@@ -42,6 +42,7 @@ std::vector<scpr::Superquadric> loadTemplatesCsv(const std::string& path) {
 }
 
 // Build a [1,1,64,64,64] occupancy tensor from scpr (CSV) or a raw .u8 grid.
+// scpr uses C-order [x,y,z] (z fastest), exactly like this contiguous tensor.
 bool buildControlOccupancy(const PipelineOptions& opts, Tensor& occ, std::string* error) {
   std::vector<uint8_t> grid;
   int res = 64;

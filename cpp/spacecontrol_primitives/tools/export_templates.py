@@ -14,12 +14,14 @@ import numpy as np
 def main():
     repo = sys.argv[1] if len(sys.argv) > 1 else "."
     out = sys.argv[2] if len(sys.argv) > 2 else "cpp/spacecontrol_primitives/templates"
-    os.makedirs(out, exist_ok=True)
     src = os.path.join(repo, "gui", "superquadrics")
+    if not os.path.isdir(src):
+        raise SystemExit(f"SpaceControl superquadric directory not found: {src}")
+    os.makedirs(out, exist_ok=True)
     for name in sorted(os.listdir(src)):
         if not name.endswith("_sq.npz"):
             continue
-        d = np.load(os.path.join(src, name))
+        d = np.load(os.path.join(src, name), allow_pickle=False)
         scales, shapes = d["scales"], d["shapes"]
         rots, trans = d["rotations"], d["translations"]
         target = os.path.join(out, name.replace("_sq.npz", ".csv"))

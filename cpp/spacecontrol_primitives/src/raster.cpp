@@ -4,9 +4,22 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <limits>
+#include <stdexcept>
 #include <vector>
 
 namespace scpr {
+namespace {
+
+size_t imagePixelCount(int width, int height) {
+  if (width <= 0 || height <= 0) throw std::invalid_argument("image dimensions must be positive");
+  const size_t w = static_cast<size_t>(width), h = static_cast<size_t>(height);
+  if (w > std::numeric_limits<size_t>::max() / h)
+    throw std::overflow_error("image dimensions overflow size_t");
+  return w * h;
+}
+
+} // namespace
 
 struct ClipVert {
   float sx, sy, depth; // framebuffer coords + depth
@@ -16,8 +29,16 @@ struct ClipVert {
 
 static std::vector<uint8_t> rasterize(const Mesh& mesh, int W, int H,
                                       const std::array<float, 16>& mvp) {
-  std::vector<uint8_t> img((size_t)W * H * 3, 24); // dark background
-  std::vector<float> zbuf((size_t)W * H, 1.0f);
+  const size_t pixels = imagePixelCount(W, H);
+  if (pixels > std::numeric_limits<size_t>::max() / 3)
+    throw std::overflow_error("image buffer size overflows size_t");
+  std::vector<uint8_t> img(pixels * 3, 0); // dark background, set below
+  for (size_t i = 0; i < pixels; ++i) {
+    img[i * 3 + 0] = 23;
+    img[i * 3 + 1] = 18;
+    img[i * 3 + 2] = 26;
+  }
+  std::vector<float> zbuf(pixels, 1.0f);
 
   std::vector<ClipVert> cv(mesh.vertices.size());
   for (size_t i = 0; i < mesh.vertices.size(); ++i) {
@@ -27,12 +48,14 @@ static std::vector<uint8_t> rasterize(const Mesh& mesh, int W, int H,
     float z = mvp[2] * p.x + mvp[6] * p.y + mvp[10] * p.z + mvp[14];
     float w = mvp[3] * p.x + mvp[7] * p.y + mvp[11] * p.z + mvp[15];
     ClipVert v;
-    v.behind = (w <= 1e-6f);
+    v.behind = !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) ||
+               !std::isfinite(w) || w <= 1e-6f;
     float iw = v.behind ? 1.0f : 1.0f / w;
     float nx = x * iw, ny = y * iw, nz = z * iw;
-    v.sx = (float)W * 0.5f + nx * (float)W * 0.5f;
-    v.sy = (float)H * 0.5f + ny * (float)H * 0.5f;
-    v.depth = nz;
+    v.sx = v.behind ? 0.0f : (float)W * 0.5f + nx * (float)W * 0.5f;
+    // Framebuffer rows grow downwards; +Y is up in the image.
+    v.sy = v.behind ? 0.0f : (float)H * 0.5f - ny * (float)H * 0.5f;
+    v.depth = v.behind ? 0.0f : nz;
     v.color = {0.95f, 0.55f, 0.20f}; // sunset orange control mesh
     cv[i] = v;
   }
@@ -46,6 +69,8 @@ static std::vector<uint8_t> rasterize(const Mesh& mesh, int W, int H,
   };
 
   for (const auto& t : mesh.triangles) {
+    if (t.a >= cv.size() || t.b >= cv.size() || t.c >= cv.size())
+      throw std::invalid_argument("mesh triangle references a missing vertex");
     const ClipVert& a = cv[t.a];
     const ClipVert& b = cv[t.b];
     const ClipVert& c = cv[t.c];
@@ -58,7 +83,8 @@ static std::vector<uint8_t> rasterize(const Mesh& mesh, int W, int H,
     if (std::fabs(area) < 1e-9f) continue;
     for (int y = (int)minY; y <= (int)maxY; ++y) {
       for (int x = (int)minX; x <= (int)maxX; ++x) {
-        float px = x + 0.5f, py = y + 0.5f;
+        const float px = static_cast<float>(x) + 0.5f;
+        const float py = static_cast<float>(y) + 0.5f;
         float w0 = ((b.sx - px) * (c.sy - py) - (b.sy - py) * (c.sx - px)) / area;
         float w1 = ((c.sx - px) * (a.sy - py) - (c.sy - py) * (a.sx - px)) / area;
         float w2 = 1.0f - w0 - w1;
@@ -77,7 +103,13 @@ static std::vector<uint8_t> rasterize(const Mesh& mesh, int W, int H,
 }
 
 bool renderCpuPPM(const Mesh& mesh, const std::string& path, int width, int height) {
-  auto mvp = makeMVPMatrix((float)width / height, 50.0f, 0.1f, 100.0f);
+  const size_t pixels = imagePixelCount(width, height);
+  if (pixels > std::numeric_limits<size_t>::max() / 3)
+    throw std::overflow_error("image buffer size overflows size_t");
+  for (const auto& v : mesh.vertices)
+    if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z))
+      throw std::invalid_argument("mesh contains a non-finite vertex");
+  auto mvp = makeMVPMatrix(static_cast<float>(width) / static_cast<float>(height), 50.0f, 0.1f, 100.0f);
   auto img = rasterize(mesh, width, height, mvp);
   std::ofstream f(path, std::ios::binary);
   if (!f) return false;

@@ -5,10 +5,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -17,6 +21,17 @@ namespace {
 int failures = 0;
 void check(bool ok, const std::string& what) {
   if (!ok) { std::cerr << "FAIL: " << what << "\n"; ++failures; }
+}
+
+template <typename F> void expectInvalid(F&& fn, const std::string& what) {
+  try {
+    fn();
+    check(false, what + " (expected std::invalid_argument)");
+  } catch (const std::invalid_argument&) {
+    // Expected.
+  } catch (const std::exception& e) {
+    check(false, what + " (wrong exception: " + e.what() + ")");
+  }
 }
 
 struct RefCase {
@@ -69,31 +84,75 @@ scpr::Superquadric paramsFor(const std::string& name) {
   return sq;
 }
 
+scpr::Mesh cube() {
+  scpr::Mesh mesh;
+  const float h = 0.25f;
+  mesh.vertices = {{-h, -h, -h}, {h, -h, -h}, {h, h, -h}, {-h, h, -h},
+                   {-h, -h, h}, {h, -h, h}, {h, h, h}, {-h, h, h}};
+  mesh.triangles = {{0, 2, 1}, {0, 3, 2}, {4, 5, 6}, {4, 6, 7},
+                    {0, 4, 7}, {0, 7, 3}, {1, 2, 6}, {1, 6, 5},
+                    {0, 1, 5}, {0, 5, 4}, {3, 7, 6}, {3, 6, 2}};
+  return mesh;
+}
+
+struct Ppm {
+  int width = 0, height = 0;
+  std::vector<uint8_t> pixels;
+};
+
+Ppm readPpm(const std::filesystem::path& path) {
+  std::ifstream f(path, std::ios::binary);
+  std::string magic;
+  Ppm image;
+  int maxValue = 0;
+  f >> magic >> image.width >> image.height >> maxValue;
+  f.get(); // single whitespace character after maxValue
+  image.pixels.resize(static_cast<size_t>(image.width) * image.height * 3);
+  f.read(reinterpret_cast<char*>(image.pixels.data()), image.pixels.size());
+  check(magic == "P6" && maxValue == 255 && static_cast<bool>(f), "read test PPM");
+  return image;
+}
+
+double orangeCentroidY(const Ppm& image) {
+  double sum = 0;
+  size_t count = 0;
+  for (int y = 0; y < image.height; ++y) {
+    for (int x = 0; x < image.width; ++x) {
+      const size_t i = (static_cast<size_t>(y) * image.width + x) * 3;
+      if (image.pixels[i] > 200 && image.pixels[i + 1] > 80 && image.pixels[i + 2] < 100) {
+        sum += y;
+        ++count;
+      }
+    }
+  }
+  return count ? sum / count : -1.0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
-  std::string ref = argc > 1 ? argv[1] : "tests/reference_sq.csv";
+  const std::string ref = argc > 1 ? argv[1] : "tests/reference_sq.csv";
   auto cases = loadReference(ref);
   check(!cases.empty(), "reference cases loaded");
 
-  for (auto& [name, ref] : cases) {
+  for (auto& [name, refCase] : cases) {
     auto sq = paramsFor(name);
-    sq.resolution = ref.sq.resolution;
+    sq.resolution = refCase.sq.resolution;
     auto mesh = scpr::makeSuperquadric(sq);
-    check(mesh.vertices.size() == ref.verts.size(), name + ": vertex count");
-    check(mesh.triangles.size() == (size_t)ref.ntri, name + ": triangle count");
-    size_t n = std::min(mesh.vertices.size(), ref.verts.size());
+    check(mesh.vertices.size() == refCase.verts.size(), name + ": vertex count");
+    check(mesh.triangles.size() == (size_t)refCase.ntri, name + ": triangle count");
+    size_t n = std::min(mesh.vertices.size(), refCase.verts.size());
     float maxErr = 0;
     for (size_t i = 0; i < n; ++i) {
-      maxErr = std::max(maxErr, std::fabs(mesh.vertices[i].x - ref.verts[i].x));
-      maxErr = std::max(maxErr, std::fabs(mesh.vertices[i].y - ref.verts[i].y));
-      maxErr = std::max(maxErr, std::fabs(mesh.vertices[i].z - ref.verts[i].z));
+      maxErr = std::max(maxErr, std::fabs(mesh.vertices[i].x - refCase.verts[i].x));
+      maxErr = std::max(maxErr, std::fabs(mesh.vertices[i].y - refCase.verts[i].y));
+      maxErr = std::max(maxErr, std::fabs(mesh.vertices[i].z - refCase.verts[i].z));
     }
     check(maxErr < 2e-5f, name + ": vertex positions (maxErr=" + std::to_string(maxErr) + ")");
   }
 
-  // Triangle count formula for any N.
-  for (int N : {3, 8, 17}) {
+  // Triangle count formula for any reasonable N.
+  for (int N : {2, 3, 8, 17}) {
     scpr::Superquadric sq; sq.resolution = N;
     auto m = scpr::makeSuperquadric(sq);
     size_t expected = (size_t)(2 * (N - 1) * (N - 1) + 2 * (N - 1) + 2);
@@ -124,12 +183,82 @@ int main(int argc, char** argv) {
   auto solid = scpr::voxelize(merged, 16, true);
   check(scpr::activeVoxels(surface) > 0, "surface voxels non-empty");
   check(scpr::activeVoxels(solid) >= scpr::activeVoxels(surface), "solid fills at least the surface");
-  check(surface.data.size() == (size_t)16 * 16 * 16, "grid size");
+  check(surface.data.size() == scpr::voxelCount(16), "grid size");
 
-  // PLY / raw writers produce files.
-  check(scpr::savePly(merged, "/tmp/scpr_test.ply"), "savePly");
-  check(scpr::saveRawGrid(surface, "/tmp/scpr_test.u8"), "saveRawGrid");
+  // A closed cube must retain its center when the exterior is flood-filled.
+  auto cubeSurface = scpr::voxelize(cube(), 8, false);
+  auto cubeSolid = scpr::voxelize(cube(), 8, true);
+  check(cubeSolid(4, 4, 4) == 1, "solid cube fills its center");
+  check(cubeSolid(0, 0, 0) == 0, "solid cube leaves exterior corner empty");
+  check(scpr::activeVoxels(cubeSolid) >= scpr::activeVoxels(cubeSurface), "cube solid contains surface");
 
+  // Grid indexing is C-order [x,y,z] (z fastest), matching torch tensors.
+  scpr::VoxelGrid indexed;
+  indexed.res = 2;
+  indexed.data.assign(8, 0);
+  indexed(1, 0, 0) = 1;
+  indexed(0, 1, 0) = 1;
+  indexed(0, 0, 1) = 1;
+  check(indexed.data[4] == 1 && indexed.data[2] == 1 && indexed.data[1] == 1,
+        "voxel grid C-order x/y/z layout");
+
+  // Invalid programmer input is rejected instead of causing NaNs/OOB access.
+  scpr::Superquadric invalid;
+  invalid.resolution = 1;
+  expectInvalid([&] { scpr::makeSuperquadric(invalid); }, "resolution < 2 rejected");
+  invalid.resolution = 8;
+  invalid.scale.x = 0;
+  expectInvalid([&] { scpr::makeSuperquadric(invalid); }, "zero scale rejected");
+  invalid.scale.x = 1;
+  invalid.e1 = std::numeric_limits<float>::quiet_NaN();
+  expectInvalid([&] { scpr::makeSuperquadric(invalid); }, "NaN exponent rejected");
+  expectInvalid([&] { scpr::voxelCount(0); }, "zero voxel resolution rejected");
+  expectInvalid([&] { scpr::voxelize(merged, 0); }, "zero voxelize resolution rejected");
+  scpr::Mesh emptyMesh;
+  expectInvalid([&] { scpr::normalizeMesh(emptyMesh, center, scale); }, "empty mesh rejected");
+  scpr::Mesh badMesh = merged;
+  badMesh.triangles[0].a = static_cast<uint32_t>(badMesh.vertices.size());
+  expectInvalid([&] { scpr::savePly(badMesh, "unused.ply"); }, "bad triangle index rejected");
+  scpr::VoxelGrid badGrid;
+  badGrid.res = 2;
+  expectInvalid([&] { scpr::saveRawGrid(badGrid, "unused.u8"); }, "mismatched grid rejected");
+  expectInvalid([&] { scpr::renderCpuPPM(merged, "unused.ppm", 0, 10); }, "zero image width rejected");
+  expectInvalid([&] { scpr::makeMVPMatrix(1, 50, 1, 1); }, "invalid clip planes rejected");
+
+  // Writers produce files with the expected raw size; use a portable temp dir.
+  const auto temp = std::filesystem::temp_directory_path() / "scpr_unit_test_outputs";
+  std::filesystem::remove_all(temp);
+  std::filesystem::create_directories(temp);
+  const auto ply = temp / "mesh.ply";
+  const auto obj = temp / "mesh.obj";
+  const auto raw = temp / "grid.u8";
+  const auto voxels = temp / "voxels.ply";
+  const auto preview = temp / "preview.ppm";
+  check(scpr::savePly(merged, ply.string()), "savePly");
+  check(scpr::saveObj(merged, obj.string()), "saveObj");
+  check(scpr::saveRawGrid(surface, raw.string()), "saveRawGrid");
+  check(scpr::saveVoxelPly(surface, voxels.string()), "saveVoxelPly");
+  check(std::filesystem::file_size(raw) == surface.data.size(), "raw grid byte count");
+  check(!scpr::savePly(merged, (temp / "missing" / "mesh.ply").string()), "missing parent is an error");
+
+  // +Y must be the top of the CPU image, not the bottom.
+  scpr::Mesh top;
+  top.vertices = {{-0.25f, 0.15f, 0}, {0.25f, 0.15f, 0}, {0, 0.35f, 0}};
+  top.triangles = {{0, 1, 2}};
+  scpr::Mesh bottom;
+  bottom.vertices = {{-0.25f, -0.35f, 0}, {0.25f, -0.35f, 0}, {0, -0.15f, 0}};
+  bottom.triangles = {{0, 1, 2}};
+  const auto topPath = temp / "top.ppm";
+  const auto bottomPath = temp / "bottom.ppm";
+  check(scpr::renderCpuPPM(top, topPath.string(), 64, 64), "render top triangle");
+  check(scpr::renderCpuPPM(bottom, bottomPath.string(), 64, 64), "render bottom triangle");
+  const double topY = orangeCentroidY(readPpm(topPath));
+  const double bottomY = orangeCentroidY(readPpm(bottomPath));
+  check(topY >= 0 && bottomY >= 0 && topY < bottomY, "CPU image +Y orientation");
+  check(scpr::renderCpuPPM(merged, preview.string(), 32, 24), "render preview");
+  check(readPpm(preview).pixels.size() == 32 * 24 * 3, "PPM pixel count");
+
+  std::filesystem::remove_all(temp);
   if (failures == 0) std::cout << "ALL TESTS PASSED\n";
   else std::cout << failures << " FAILURES\n";
   return failures ? 1 : 0;

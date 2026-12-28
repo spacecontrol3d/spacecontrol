@@ -1,0 +1,45 @@
+#version 450
+// Pass 2 (Vulkan compute): solid -> copy inside mask; surface -> keep inside
+// voxels that touch an outside neighbour (approximates Open3D surface voxels).
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0) readonly buffer Inside { uint data[]; } inside;
+layout(set = 0, binding = 1) writeonly buffer Out { uint data[]; } outData;
+layout(push_constant) uniform PC {
+  vec4 centerScale;
+  ivec4 config; // (res, unused, solid, unused)
+} pc;
+
+void main() {
+  uint idx = gl_GlobalInvocationID.x;
+  int res = pc.config.x;
+  uint ures = uint(res);
+  uint total = ures * ures * ures;
+  if (idx >= total) return;
+  bool isInside = inside.data[idx] == 1u;
+  if (pc.config.z != 0) {           // solid mode
+    outData.data[idx] = isInside ? 1u : 0u;
+    return;
+  }
+  if (!isInside) { outData.data[idx] = 0u; return; }
+  // Dense C-order [x,y,z]: z is the fastest-varying index.
+  int z = int(idx % ures);
+  int y = int((idx / ures) % ures);
+  int x = int(idx / (ures * ures));
+  const int dx[6] = {1, -1, 0, 0, 0, 0};
+  const int dy[6] = {0, 0, 1, -1, 0, 0};
+  const int dz[6] = {0, 0, 0, 0, 1, -1};
+  bool boundary = false;
+  for (int k = 0; k < 6; ++k) {
+    int nx = x + dx[k], ny = y + dy[k], nz = z + dz[k];
+    // The grid boundary is exterior too. Skipping out-of-bounds neighbours
+    // would incorrectly erase surface voxels where the normalized mesh touches
+    // the +/-0.5 bounds.
+    if (nx < 0 || ny < 0 || nz < 0 || nx >= res || ny >= res || nz >= res) {
+      boundary = true;
+      continue;
+    }
+    uint nidx = (uint(nx) * ures + uint(ny)) * ures + uint(nz);
+    if (inside.data[nidx] == 0u) boundary = true;
+  }
+  outData.data[idx] = boundary ? 1u : 0u;
+}

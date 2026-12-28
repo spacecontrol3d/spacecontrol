@@ -1,0 +1,19 @@
+{
+  "name": "SparseStructureFlowModel",
+  "args": {
+    "resolution": 4,
+    "in_channels": 2,
+    "model_channels": 8,
+    "cond_channels": 4,
+    "out_channels": 2,
+    "num_blocks": 2,
+    "num_heads": 2,
+    "num_head_channels": 4,
+    "mlp_ratio": 2,
+    "patch_size": 2,
+    "pe_mode": "ape",
+    "use_fp16": false,
+    "qk_rms_norm": true,
+    "qk_rms_norm_cross": true
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "SLatMeshDecoder",
+  "args": {
+    "resolution": 4,
+    "model_channels": 256,
+    "latent_channels": 2,
+    "num_blocks": 2,
+    "num_heads": 4,
+    "num_head_channels": 64,
+    "mlp_ratio": 1,
+    "attn_mode": "swin",
+    "window_size": 2,
+    "pe_mode": "ape",
+    "use_fp16": false,
+    "qk_rms_norm": true,
+    "representation_config": {
+      "use_color": true
+    }
+  }
+}

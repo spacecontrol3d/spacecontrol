@@ -1,0 +1,25 @@
+{
+  "name": "SLatFlowModel",
+  "args": {
+    "resolution": 4,
+    "in_channels": 2,
+    "model_channels": 8,
+    "cond_channels": 4,
+    "out_channels": 2,
+    "num_blocks": 1,
+    "num_heads": 2,
+    "num_head_channels": 4,
+    "mlp_ratio": 2,
+    "patch_size": 2,
+    "num_io_res_blocks": 2,
+    "io_block_channels": [
+      4
+    ],
+    "pe_mode": "ape",
+    "use_fp16": false,
+    "use_skip_connection": true,
+    "share_mod": false,
+    "qk_rms_norm": true,
+    "qk_rms_norm_cross": false
+  }
+}
